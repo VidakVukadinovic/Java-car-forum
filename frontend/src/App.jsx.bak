@@ -1,0 +1,737 @@
+import { useEffect, useState } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, Link, useLocation } from 'react-router-dom';
+import { apiRequest, setStoredToken, getStoredToken, clearStoredToken, uploadFile } from './api';
+import './App.css';
+
+const defaultViewer = { username: 'guest', role: 'VIEWER' };
+const navItems = [
+  { to: '/forum', label: 'Forum' },
+  { to: '/cars', label: 'Cars' },
+  { to: '/admin', label: 'Admin' },
+];
+
+const withBase = (url) => {
+  if (!url) return '';
+  if (url.startsWith('http://') || url.startsWith('https://')) return url;
+  const base = import.meta.env.VITE_API_BASE || '';
+  return `${base}${url}`;
+};
+
+function App() {
+  return (
+    <Router>
+      <Shell />
+    </Router>
+  );
+}
+
+function Shell() {
+  const [token, setToken] = useState(getStoredToken());
+  const [authUser, setAuthUser] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const onAuthSuccess = (res) => {
+    const { token: tkn, user } = res;
+    setToken(tkn);
+    setAuthUser(user);
+    setStoredToken(tkn);
+  };
+
+  const onSkip = () => {
+    clearStoredToken();
+    setToken(null);
+    setAuthUser(defaultViewer);
+  };
+
+  const logout = () => {
+    setToken(null);
+    setAuthUser(null);
+    clearStoredToken();
+  };
+
+  const isAuthed = !!token || !!authUser;
+
+  return (
+    <Routes>
+      <Route
+        path="/"
+        element={
+          isAuthed ? (
+            <Navigate to="/forum" replace />
+          ) : (
+            <AuthScreen onAuthSuccess={onAuthSuccess} onSkip={onSkip} setLoading={setLoading} loading={loading} />
+          )
+        }
+      />
+      <Route
+        path="/*"
+        element={
+          isAuthed ? (
+            <AppLayout token={token} authUser={authUser} onLogout={logout} />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
+    </Routes>
+  );
+}
+
+function AppLayout({ token, authUser, onLogout }) {
+  return (
+    <div className="layout">
+      <Sidebar authUser={authUser} token={token} onLogout={onLogout} />
+      <main className="main">
+        <Routes>
+          <Route path="/forum" element={<ForumPage token={token} authUser={authUser} />} />
+          <Route path="/cars" element={<CarsPage token={token} authUser={authUser} />} />
+          <Route path="/admin" element={<AdminPage token={token} authUser={authUser} />} />
+          <Route path="*" element={<Navigate to="/forum" replace />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
+
+function Sidebar({ authUser, token, onLogout }) {
+  const location = useLocation();
+  const role = authUser?.role || (token ? 'USER' : 'VIEWER');
+  const name = authUser?.username || (token ? 'user' : 'guest');
+
+  return (
+    <aside className="sidebar">
+      <div className="brand">
+        <div className="logo">CF</div>
+        <div>
+          <div className="brand-title">Car Forum</div>
+          <div className="brand-sub">Dashboard</div>
+        </div>
+      </div>
+      <nav className="nav">
+        {navItems.map((item) => (
+          <Link
+            key={item.to}
+            to={item.to}
+            className={`nav-item ${location.pathname === item.to ? 'active' : ''}`}
+          >
+            {item.label}
+          </Link>
+        ))}
+      </nav>
+      <div className="usercard">
+        <div className="avatar">{name.charAt(0).toUpperCase()}</div>
+        <div>
+          <div className="user-name">{name}</div>
+          <div className="user-role">{role}</div>
+        </div>
+      </div>
+      {(token || authUser) && (
+        <button className="ghost" onClick={onLogout}>
+          Logout
+        </button>
+      )}
+    </aside>
+  );
+}
+
+function AuthScreen({ onAuthSuccess, onSkip, loading, setLoading }) {
+  const [authError, setAuthError] = useState('');
+  const [showRegister, setShowRegister] = useState(false);
+  const [registerForm, setRegisterForm] = useState({ username: '', name: '', email: '', password: '' });
+  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+
+  const handleRegister = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setLoading(true);
+    try {
+      const res = await apiRequest('/api/auth/register', { method: 'POST', body: registerForm }, null);
+      onAuthSuccess(res);
+    } catch (err) {
+      setAuthError(err.message || 'Register failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setLoading(true);
+    try {
+      const res = await apiRequest('/api/auth/login', { method: 'POST', body: loginForm }, null);
+      onAuthSuccess(res);
+    } catch (err) {
+      setAuthError(err.message || 'Login failed');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="auth-wrapper">
+      <div className="auth-card">
+        <div className="auth-hero">
+          <h1>Welcome to Car Forum</h1>
+          <p>Discuss builds, share cars, and connect with the community.</p>
+        </div>
+        <div className="auth-forms">
+          {!showRegister ? (
+            <form onSubmit={handleLogin} className="form">
+              <h2>Login</h2>
+              <input
+                required
+                placeholder="Username or email"
+                value={loginForm.username}
+                onChange={(e) => setLoginForm({ ...loginForm, username: e.target.value })}
+              />
+              <input
+                required
+                type="password"
+                placeholder="Password"
+                value={loginForm.password}
+                onChange={(e) => setLoginForm({ ...loginForm, password: e.target.value })}
+              />
+              <button type="submit" disabled={loading}>
+                {loading ? '...' : 'Login'}
+              </button>
+              <p className="muted small">
+                Don't have an account?{' '}
+                <button type="button" className="link" onClick={() => setShowRegister(true)}>
+                  Sign up
+                </button>
+              </p>
+              <p className="muted small">
+                Just looking?{' '}
+                <button type="button" className="link" onClick={onSkip}>
+                  Continue as viewer
+                </button>
+              </p>
+              {authError && <p className="error">{authError}</p>}
+            </form>
+          ) : (
+            <form onSubmit={handleRegister} className="form">
+              <h2>Sign up</h2>
+              <input
+                required
+                placeholder="Username"
+                value={registerForm.username}
+                onChange={(e) => setRegisterForm({ ...registerForm, username: e.target.value })}
+              />
+              <input
+                required
+                placeholder="Name"
+                value={registerForm.name}
+                onChange={(e) => setRegisterForm({ ...registerForm, name: e.target.value })}
+              />
+              <input
+                required
+                type="email"
+                placeholder="Email"
+                value={registerForm.email}
+                onChange={(e) => setRegisterForm({ ...registerForm, email: e.target.value })}
+              />
+              <input
+                required
+                type="password"
+                placeholder="Password"
+                value={registerForm.password}
+                onChange={(e) => setRegisterForm({ ...registerForm, password: e.target.value })}
+              />
+              <button type="submit" disabled={loading}>
+                {loading ? '...' : 'Create account'}
+              </button>
+              <p className="muted small">
+                Have an account?{' '}
+                <button type="button" className="link" onClick={() => setShowRegister(false)}>
+                  Login
+                </button>
+              </p>
+              {authError && <p className="error">{authError}</p>}
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ForumPage({ token, authUser }) {
+  const [posts, setPosts] = useState([]);
+  const [comments, setComments] = useState({});
+  const [commentText, setCommentText] = useState({});
+  const [apiError, setApiError] = useState('');
+  const [newPostOpen, setNewPostOpen] = useState(false);
+  const [newPost, setNewPost] = useState({ title: '', content: '', categories: '', imageUrls: '', carId: '' });
+  const isAuthed = !!token && authUser;
+
+  useEffect(() => {
+    loadPublic();
+  }, [token]);
+
+  const loadPublic = async () => {
+    setApiError('');
+    try {
+      const res = await apiRequest('/api/posts/public', {}, token);
+      setPosts(res);
+    } catch (err) {
+      setApiError(err.message || 'Failed to load posts');
+    }
+  };
+
+  const createPost = async (e) => {
+    e.preventDefault();
+    if (!isAuthed || !authUser?.id) {
+      setApiError('You must be logged in to post');
+      return;
+    }
+    try {
+      const categoriesArr = newPost.categories
+        ? newPost.categories.split(',').map((c) => c.trim()).filter(Boolean)
+        : [];
+      const imageUrlsArr = newPost.imageUrls
+        ? newPost.imageUrls.split(',').map((c) => c.trim()).filter(Boolean)
+        : [];
+      await apiRequest(
+        '/api/posts',
+        {
+          method: 'POST',
+          body: {
+            userId: authUser.id,
+            title: newPost.title,
+            content: newPost.content,
+            categories: categoriesArr,
+            imageUrls: imageUrlsArr,
+            carId: newPost.carId || null,
+          },
+        },
+        token
+      );
+      setNewPost({ title: '', content: '', categories: '', imageUrls: '', carId: '' });
+      setNewPostOpen(false);
+      loadPublic();
+    } catch (err) {
+      setApiError(err.message || 'Failed to create post');
+    }
+  };
+
+  const loadComments = async (postId) => {
+    try {
+      const res = await apiRequest(`/api/comments/post/${postId}`, {}, token);
+      setComments((prev) => ({ ...prev, [postId]: res }));
+    } catch (err) {
+      setApiError(err.message || 'Failed to load comments');
+    }
+  };
+
+  const toggleLike = async (postId, liked) => {
+    if (!isAuthed) return;
+    try {
+      if (liked) {
+        await apiRequest(`/api/posts/${postId}/likes`, { method: 'DELETE' }, token);
+      } else {
+        await apiRequest(`/api/posts/${postId}/likes`, { method: 'POST' }, token);
+      }
+      loadPublic();
+    } catch (err) {
+      setApiError(err.message || 'Failed to toggle like');
+    }
+  };
+
+  const addComment = async (postId) => {
+    if (!isAuthed || !authUser?.id) return;
+    const text = commentText[postId];
+    if (!text) return;
+    try {
+      await apiRequest(
+        '/api/comments',
+        {
+          method: 'POST',
+          body: { userId: authUser.id, postId, content: text },
+        },
+        token
+      );
+      setCommentText((prev) => ({ ...prev, [postId]: '' }));
+      loadComments(postId);
+    } catch (err) {
+      setApiError(err.message || 'Failed to add comment');
+    }
+  };
+
+  return (
+    <div className="content">
+      <div className="panel-header" style={{ marginBottom: '12px' }}>
+        <h2>Forum</h2>
+        <div className="header-actions">
+          {isAuthed && (
+            <button onClick={() => setNewPostOpen((v) => !v)}>
+              {newPostOpen ? 'Close' : 'New Post'}
+            </button>
+          )}
+          <button onClick={loadPublic}>Refresh</button>
+        </div>
+      </div>
+      {newPostOpen && (
+        <div className="panel">
+          <h3>Create Post</h3>
+          <form className="form" onSubmit={createPost}>
+            <input
+              required
+              placeholder="Title"
+              value={newPost.title}
+              onChange={(e) => setNewPost({ ...newPost, title: e.target.value })}
+            />
+            <textarea
+              required
+              placeholder="Content"
+              value={newPost.content}
+              onChange={(e) => setNewPost({ ...newPost, content: e.target.value })}
+              rows={3}
+            />
+            <input
+              placeholder="Categories (comma separated)"
+              value={newPost.categories}
+              onChange={(e) => setNewPost({ ...newPost, categories: e.target.value })}
+            />
+            <input
+              placeholder="Image URLs (comma separated)"
+              value={newPost.imageUrls}
+              onChange={(e) => setNewPost({ ...newPost, imageUrls: e.target.value })}
+            />
+            <input
+              placeholder="Car ID (optional)"
+              value={newPost.carId}
+              onChange={(e) => setNewPost({ ...newPost, carId: e.target.value })}
+            />
+            <button type="submit">Publish</button>
+          </form>
+        </div>
+      )}
+      <div className="posts-cars">
+        <div className="panel">
+          <div className="panel-header">
+            <h3>Latest Posts</h3>
+          </div>
+          {apiError && <p className="error">{apiError}</p>}
+          <ul className="list">
+            {posts.map((p) => (
+              <li key={p.id}>
+                {p.imageUrls?.length ? <img className="thumb" src={p.imageUrls[0]} alt={p.title} /> : null}
+                <div className="list-title">{p.title}</div>
+                <div className="list-body">{p.content?.slice(0, 140) || ''}</div>
+                <div className="list-meta">By user #{p.user?.id ?? 'n/a'} · {p.categories?.join(', ')}</div>
+                <div className="post-actions">
+                  <button
+                    className={`ghost ${p.likedByCurrentUser ? 'active' : ''}`}
+                    onClick={() => toggleLike(p.id, p.likedByCurrentUser)}
+                    disabled={!isAuthed}
+                  >
+                    ?? {p.likeCount ?? 0}
+                  </button>
+                  <button className="ghost" onClick={() => loadComments(p.id)}>Comments</button>
+                </div>
+                {comments[p.id]?.length ? (
+                  <ul className="comment-list">
+                    {comments[p.id].map((c) => (
+                      <li key={c.id}>
+                        <div className="comment-meta">User #{c.user?.id ?? 'n/a'}</div>
+                        <div className="comment-body">{c.content}</div>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {isAuthed && (
+                  <div className="comment-form">
+                    <input
+                      placeholder="Add a comment"
+                      value={commentText[p.id] || ''}
+                      onChange={(e) => setCommentText((prev) => ({ ...prev, [p.id]: e.target.value }))}
+                    />
+                    <button onClick={() => addComment(p.id)}>Post</button>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CarsPage({ token, authUser }) {
+  const [cars, setCars] = useState([]);
+  const [apiError, setApiError] = useState('');
+  const [newCarOpen, setNewCarOpen] = useState(false);
+  const [newCar, setNewCar] = useState({ brand: '', model: '', year: '', price: '', imageFile: null });
+  const isAuthed = !!token && authUser;
+
+  useEffect(() => {
+    loadCars();
+  }, [token]);
+
+  const loadCars = async () => {
+    setApiError('');
+    try {
+      const res = await apiRequest('/api/cars', {}, token);
+      setCars(res);
+    } catch (err) {
+      setApiError(err.message || 'Failed to load cars');
+    }
+  };
+
+  const createCar = async (e) => {
+    e.preventDefault();
+    if (!isAuthed || !authUser?.id) {
+      setApiError('You must be logged in to add a car');
+      return;
+    }
+    let imageUrls = [];
+    try {
+      if (newCar.imageFile) {
+        const upload = await uploadFile(newCar.imageFile, token);
+        imageUrls = [upload.url];
+      }
+      await apiRequest(
+        '/api/cars',
+        {
+          method: 'POST',
+          body: {
+            userId: authUser.id,
+            brand: newCar.brand,
+            model: newCar.model,
+            year: newCar.year ? Number(newCar.year) : null,
+            price: newCar.price ? Number(newCar.price) : null,
+            imageUrls,
+          },
+        },
+        token
+      );
+      setNewCar({ brand: '', model: '', year: '', price: '', imageFile: null });
+      setNewCarOpen(false);
+      loadCars();
+    } catch (err) {
+      setApiError(err.message || 'Failed to add car');
+    }
+  };
+
+  return (
+    <div className="content">
+      <div className="panel-header" style={{ marginBottom: '12px' }}>
+        <h2>Cars</h2>
+        <div className="header-actions">
+          {isAuthed && (
+            <button onClick={() => setNewCarOpen((v) => !v)}>
+              {newCarOpen ? 'Close' : 'Add Car'}
+            </button>
+          )}
+          <button onClick={loadCars}>Refresh</button>
+        </div>
+      </div>
+      {newCarOpen && (
+        <div className="panel fullwidth">
+          <h3>Add Car</h3>
+          <form className="form" onSubmit={createCar}>
+            <input
+              required
+              placeholder="Brand"
+              value={newCar.brand}
+              onChange={(e) => setNewCar({ ...newCar, brand: e.target.value })}
+            />
+            <input
+              required
+              placeholder="Model"
+              value={newCar.model}
+              onChange={(e) => setNewCar({ ...newCar, model: e.target.value })}
+            />
+            <input
+              placeholder="Year"
+              value={newCar.year}
+              onChange={(e) => setNewCar({ ...newCar, year: e.target.value })}
+            />
+            <input
+              placeholder="Price"
+              value={newCar.price}
+              onChange={(e) => setNewCar({ ...newCar, price: e.target.value })}
+            />
+            <input
+              type="file"
+              accept="image/*"
+              onChange={(e) => setNewCar({ ...newCar, imageFile: e.target.files?.[0] || null })}
+            />
+            <button type="submit">Save Car</button>
+          </form>
+        </div>
+      )}
+      {apiError && <p className="error">{apiError}</p>}
+      <div className="card-grid fullwidth">
+        {cars.map((c) => (
+          <div className="car-card wide" key={c.id}>
+            {c.images?.length ? (
+              <img className="car-thumb wide" src={c.images[0].imageUrl} alt={c.model} />
+            ) : (
+              <div className="car-thumb placeholder wide">No image</div>
+            )}
+            <div className="car-meta">
+              <div className="list-title">
+                {c.brand} {c.model}
+              </div>
+              <div className="list-body">{c.year || 'Year n/a'} · ${c.price ?? 'n/a'}</div>
+              <div className="list-meta">Owner: user #{c.user?.id ?? 'n/a'}</div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function AdminPage({ token, authUser }) {
+  const [users, setUsers] = useState([]);
+  const [apiError, setApiError] = useState('');
+  const [newUser, setNewUser] = useState({ username: '', name: '', email: '', password: '' });
+  const isAdmin = authUser?.role === 'ADMIN';
+
+  useEffect(() => {
+    if (isAdmin) {
+      loadUsers();
+    }
+  }, [token, authUser]);
+
+  const loadUsers = async () => {
+    setApiError('');
+    try {
+      const res = await apiRequest('/api/admin/users', {}, token);
+      setUsers(res);
+    } catch (err) {
+      setApiError(err.message || 'Failed to load users');
+    }
+  };
+
+  const changeRole = async (id, role) => {
+    try {
+      await apiRequest(`/api/admin/users/${id}/role?role=${role}`, { method: 'PUT' }, token);
+      loadUsers();
+    } catch (err) {
+      setApiError(err.message || 'Failed to update role');
+    }
+  };
+
+  const createUser = async (e) => {
+    e.preventDefault();
+    setApiError('');
+    try {
+      await apiRequest('/api/admin/users', { method: 'POST', body: newUser }, token);
+      setNewUser({ username: '', name: '', email: '', password: '' });
+      loadUsers();
+    } catch (err) {
+      setApiError(err.message || 'Failed to create user');
+    }
+  };
+
+  const deleteUser = async (id) => {
+    if (!window.confirm('Delete this user?')) return;
+    try {
+      await apiRequest(`/api/admin/users/${id}`, { method: 'DELETE' }, token);
+      loadUsers();
+    } catch (err) {
+      setApiError(err.message || 'Failed to delete user');
+    }
+  };
+
+  if (!isAdmin) {
+    return (
+      <div className="content">
+        <div className="panel">
+          <h3>Admin</h3>
+          <p>You need ADMIN role to view this page.</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="content">
+      <div className="panel-header" style={{ marginBottom: '12px' }}>
+        <h2>Users</h2>
+        <div className="header-actions">
+          <button onClick={loadUsers}>Refresh</button>
+        </div>
+      </div>
+      {apiError && <p className="error">{apiError}</p>}
+      <div className="panel-grid">
+        <div className="panel">
+          <h3>Create user</h3>
+          <form className="form" onSubmit={createUser}>
+            <input
+              required
+              placeholder="Username"
+              value={newUser.username}
+              onChange={(e) => setNewUser({ ...newUser, username: e.target.value })}
+            />
+            <input
+              required
+              placeholder="Name"
+              value={newUser.name}
+              onChange={(e) => setNewUser({ ...newUser, name: e.target.value })}
+            />
+            <input
+              required
+              type="email"
+              placeholder="Email"
+              value={newUser.email}
+              onChange={(e) => setNewUser({ ...newUser, email: e.target.value })}
+            />
+            <input
+              required
+              type="password"
+              placeholder="Password"
+              value={newUser.password}
+              onChange={(e) => setNewUser({ ...newUser, password: e.target.value })}
+            />
+            <button type="submit">Create</button>
+          </form>
+        </div>
+        <div className="panel fullwidth">
+          <h3>User list</h3>
+          <div className="table-responsive">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Username</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td>{u.id}</td>
+                    <td>{u.username}</td>
+                    <td>{u.email || 'no email'}</td>
+                    <td>{u.role}</td>
+                    <td className="actions">
+                      <select
+                        value={u.role}
+                        onChange={(e) => changeRole(u.id, e.target.value)}
+                      >
+                        <option value="ADMIN">ADMIN</option>
+                        <option value="USER">USER</option>
+                        <option value="VIEWER">VIEWER</option>
+                      </select>
+                      <button className="ghost" onClick={() => deleteUser(u.id)}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export default App;
