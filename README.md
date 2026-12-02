@@ -2,6 +2,10 @@
 
 The car forum from my [diploma thesis](https://github.com/VidakVukadinovic/Diplomski-web-forum-cars), with the backend rebuilt in Java and Spring Boot to compare the two stacks.
 
+## Why rebuild it?
+
+The Laravel version worked, so this was a deliberate trade-off study: rebuild the same product on a different stack and compare how each handles security, structure and speed of development. Same users, same features; only the engineering choices change.
+
 ## Features
 
 - Registration and login with **JWT authentication** (Spring Security, stateless)
